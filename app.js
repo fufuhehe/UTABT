@@ -351,7 +351,11 @@ function stageStatus(detail, stage) {
       const approved = versions.find((v) => String(v.status).toLowerCase() === "disetujui");
       if (approved) return { cls: "done", text: "Naskah " + approved.versi + " disetujui" };
       const latest = versions[0];
-      if (latest) return { cls: "now", text: "Naskah " + latest.versi + " menunggu keputusan (" + latest.status + ")" };
+      if (latest) {
+        const lst = String(latest.status).toLowerCase();
+        if (lst === "dikerjakan") return { cls: "now", text: "Naskah " + latest.versi + " sedang ditulis Muse…" };
+        return { cls: "now", text: "Naskah " + latest.versi + " menunggu keputusan (" + latest.status + ")" };
+      }
       return { cls: "todo", text: "Naskah belum ditulis" };
     }
     case "Produksi": {
@@ -544,7 +548,7 @@ async function renderNaskah(epId) {
       "</div>";
     if (v.isi) html += '<div class="script-text">' + esc(v.isi) + "</div>";
     const st = String(v.status).toLowerCase();
-    if (st !== "disetujui" && st !== "ditolak") {
+    if (st !== "disetujui" && st !== "ditolak" && st !== "dikerjakan") {
       html += '<div class="btn-row" style="margin-top:12px">' +
         '<button class="btn btn-teal" data-approve-script="' + esc(v.versi) + '">✓ Approve</button>' +
         '<button class="btn btn-outline" data-revise-script="' + esc(v.versi) + '">Minta Revisi</button></div>' +
