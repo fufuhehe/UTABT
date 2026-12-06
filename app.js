@@ -336,7 +336,7 @@ function stageStatus(detail, stage) {
   const ep = detail || {};
   const status = String(ep.status || "").toLowerCase();
   const posting = String(ep.postingStatus || "").toLowerCase();
-  const versions = detail.versions || detail.scriptVersions || [];
+  const versions = detail.scripts || detail.scriptVersions || detail.versions || [];
   const prod = detail.production || detail.stages || [];
   switch (stage) {
     case "Ide":
