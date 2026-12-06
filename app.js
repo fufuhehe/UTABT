@@ -39,12 +39,15 @@ function fmtDurasi(detik) {
   }
   return String(Math.round(d * 100) / 100).replace(".", ",") + " dtk";
 }
-function drivePreview(link) {
+/* Player review pakai file mp4 langsung (uc download), bukan iframe
+   preview Drive — preview Drive menggeser/mengcrop video di HP.
+   File sudah "anyone with the link", jadi <video> bisa memutarnya. */
+function driveDirect(link) {
   if (!link) return "";
   const m = String(link).match(/\/file\/d\/([A-Za-z0-9_-]+)/);
-  if (m) return "https://drive.google.com/file/d/" + m[1] + "/preview";
+  if (m) return "https://drive.google.com/uc?export=download&id=" + m[1];
   const m2 = String(link).match(/[?&]id=([A-Za-z0-9_-]+)/);
-  if (m2) return "https://drive.google.com/file/d/" + m2[1] + "/preview";
+  if (m2) return "https://drive.google.com/uc?export=download&id=" + m2[1];
   return link;
 }
 function chipFor(status) {
@@ -596,15 +599,17 @@ async function renderReview(epId) {
   let html = '<p><a href="#/episode/' + esc(epId) + '">← ' + esc(epId) + "</a></p>";
   html += "<h1>Review Video " + esc(epId) + "</h1>";
 
-  // Versi yang menunggu verdict / utama
-  const main = pending[0] || locked;
+  // Versi utama = yang sudah Dipilih user; kalau belum ada pilihan,
+  // yang menunggu verdict; kalau tidak ada keduanya, yang LOCKED.
+  const dipilih = versions.find((v) => String(v.status).toLowerCase() === "dipilih") || null;
+  const main = dipilih || pending[0] || locked;
   if (main) {
     html += '<div class="card"><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">' +
       "<b>" + esc(main.versi) + "</b> " + chipFor(main.status) +
       '<span class="muted small">' + esc(fmtDurasi(main.durasi)) + "</span></div>";
-    const prev = drivePreview(main.driveLink || main.linkDrive || "");
-    if (prev) {
-      html += '<div class="video-wrap"><iframe src="' + esc(prev) + '" allow="autoplay; fullscreen" allowfullscreen title="Preview video ' + esc(main.versi) + '"></iframe></div>';
+    const direct = driveDirect(main.driveLink || main.linkDrive || "");
+    if (direct) {
+      html += '<div class="video-wrap"><video src="' + esc(direct) + '" controls playsinline preload="metadata" title="Video ' + esc(main.versi) + '"></video></div>';
     } else {
       html += '<div class="empty">Link video belum tersedia.</div>';
     }
