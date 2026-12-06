@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0f766e"/>
+  <rect x="56" y="56" width="400" height="400" rx="64" fill="#f7f2e7"/>
+  <text x="256" y="215" font-family="Arial, sans-serif" font-size="72" font-weight="800" fill="#0f766e" text-anchor="middle">UDAH</text>
+  <text x="256" y="300" font-family="Arial, sans-serif" font-size="72" font-weight="800" fill="#e76f51" text-anchor="middle">TAU?</text>
+  <text x="256" y="385" font-family="Arial, sans-serif" font-size="44" font-weight="700" fill="#334155" text-anchor="middle">apa baru tau</text>
+  <circle cx="256" cy="452" r="14" fill="#e76f51"/>
+</svg>
