@@ -1,5 +1,5 @@
 /* UTABT PWA — service worker: cache app shell saja, data tetap server-side. */
-const CACHE = "utabt-shell-v1";
+const CACHE = "utabt-shell-v2";
 const SHELL = [
   "./",
   "./index.html",
