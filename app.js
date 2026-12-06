@@ -39,17 +39,18 @@ function fmtDurasi(detik) {
   }
   return String(Math.round(d * 100) / 100).replace(".", ",") + " dtk";
 }
-/* Player review pakai iframe preview Drive. (Catatan: tag <video> native
-   dengan URL uc download TIDAK bisa dipakai — Drive mengembalikan file
-   dengan header Content-Disposition: attachment, jadi Chrome di HP menolak
-   memutarnya; dan file mp4 tidak bisa di-push ke GitHub lewat connector
-   karena snapshot hanya menerima file teks UTF-8.) */
+/* Player review pakai iframe preview Drive dengan ?rm=minimal (mode minimal
+   Drive: tanpa bar atas/nama file, jadi tampilannya bersih dan presisi 9:16).
+   Catatan: tag <video> native dengan URL uc download TIDAK bisa dipakai —
+   Drive mengembalikan file dengan header Content-Disposition: attachment,
+   jadi Chrome di HP menolak memutarnya; dan file mp4 tidak bisa di-push ke
+   GitHub lewat connector karena snapshot hanya menerima file teks UTF-8.) */
 function drivePreview(link) {
   if (!link) return "";
   const m = String(link).match(/\/file\/d\/([A-Za-z0-9_-]+)/);
-  if (m) return "https://drive.google.com/file/d/" + m[1] + "/preview";
+  if (m) return "https://drive.google.com/file/d/" + m[1] + "/preview?rm=minimal";
   const m2 = String(link).match(/[?&]id=([A-Za-z0-9_-]+)/);
-  if (m2) return "https://drive.google.com/file/d/" + m2[1] + "/preview";
+  if (m2) return "https://drive.google.com/file/d/" + m2[1] + "/preview?rm=minimal";
   return link;
 }
 function chipFor(status) {
