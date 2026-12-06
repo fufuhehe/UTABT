@@ -1,12 +1,15 @@
 /* UTABT PWA — service worker: cache app shell saja, data tetap server-side. */
-const CACHE = "utabt-shell-v8";
+const CACHE = "utabt-shell-v9";
 const SHELL = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=9",
+  "./app.js?v=9",
   "./manifest.json",
-  "./icon.svg"
+  "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./logo.png"
 ];
 
 self.addEventListener("install", (event) => {

@@ -45,19 +45,110 @@ function fmtDurasi(detik) {
    Drive mengembalikan file dengan header Content-Disposition: attachment,
    jadi Chrome di HP menolak memutarnya; dan file mp4 tidak bisa di-push ke
    GitHub lewat connector karena snapshot hanya menerima file teks UTF-8.) */
+function driveFileId(link) {
+  const m = String(link || "").match(/\/file\/d\/([A-Za-z0-9_-]+)/) ||
+    String(link || "").match(/[?&]id=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : "";
+}
 function drivePreview(link) {
-  if (!link) return "";
-  const m = String(link).match(/\/file\/d\/([A-Za-z0-9_-]+)/);
-  if (m) return "https://drive.google.com/file/d/" + m[1] + "/preview?rm=minimal";
-  const m2 = String(link).match(/[?&]id=([A-Za-z0-9_-]+)/);
-  if (m2) return "https://drive.google.com/file/d/" + m2[1] + "/preview?rm=minimal";
-  return link;
+  const id = driveFileId(link);
+  if (id) return "https://drive.google.com/file/d/" + id + "/preview?rm=minimal";
+  return link || "";
+}
+function driveThumb(link) {
+  const id = driveFileId(link);
+  return id ? "https://drive.google.com/thumbnail?id=" + id + "&sz=w1200" : "";
+}
+/* Linkify aman: escape dulu, baru URL https dijadikan tautan. */
+function linkify(s) {
+  return esc(s).replace(/https:\/\/[^\s<]+/g, (url) => {
+    const clean = url.replace(/[),.;]+$/, "");
+    const tail = url.slice(clean.length);
+    return '<a href="' + clean + '" target="_blank" rel="noopener">' + clean + "</a>" + tail;
+  });
+}
+function parseGateLinks(stage, notes) {
+  const links = { contactSheet: "", storyboard: "", pembanding: "" };
+  const sources = [stage && stage.detail, stage && stage.link]
+    .concat((notes || []).map((n) => n.isi)).filter(Boolean).join("\n");
+  const grab = (label) => {
+    const m = sources.match(new RegExp(label + "\\s*:\\s*(https:\\/\\/[^\\s|]+)", "i"));
+    return m ? m[1].replace(/[),.;]+$/, "") : "";
+  };
+  links.contactSheet = grab("Contact sheet") || (stage && stage.link) || "";
+  links.storyboard = grab("Storyboard");
+  links.pembanding = grab("Pembanding(?: Ep01)?");
+  return links;
+}
+function productionStage(detail, tahap) {
+  return ((detail && (detail.production || detail.stages)) || [])
+    .find((p) => String(p.tahap).toLowerCase() === tahap.toLowerCase()) || null;
+}
+function sortedVersions(versions) {
+  return (versions || []).slice().sort((a, b) =>
+    String(b.waktu || "").localeCompare(String(a.waktu || "")) ||
+    String(b.versi || "").localeCompare(String(a.versi || ""), undefined, { numeric: true }));
+}
+function storyboardGate(detail) {
+  const stage = productionStage(detail, "Storyboard");
+  if (!stage) return null;
+  const status = String(stage.status || "").toLowerCase();
+  const links = parseGateLinks(stage, detail.notes || []);
+  const isGate = ["menunggu persetujuan", "disetujui", "perlu revisi"].includes(status) ||
+    !!links.contactSheet;
+  return isGate ? { stage: stage, status: status, links: links } : null;
+}
+/* Satu sumber kebenaran UI untuk "yang nunggu lo": dihitung dari detail
+   episode, bukan dari needsYou backend lama yang tidak mengenal gerbang
+   storyboard dan menganggap request Muse sebagai tindakan user. */
+function effectiveNeeds(detail) {
+  const ep = (detail && detail.episode) || detail || {};
+  const episode = ep.episode || "";
+  const needs = [];
+  const gate = storyboardGate(detail);
+  const scripts = detail.scripts || [];
+  const versions = sortedVersions(detail.versions || []);
+  const suggestions = detail.suggestions || [];
+  if (gate && gate.status === "menunggu persetujuan") {
+    needs.push({ episode: episode, text: "Storyboard/contact sheet menunggu persetujuan", href: "#/episode/" + episode });
+    return needs; // gerbang ini menahan review/render berikutnya
+  }
+  const script = scripts.find((v) => ["draft", "direview"].includes(String(v.status).toLowerCase()));
+  if (script) needs.push({ episode: episode, text: "Naskah " + script.versi + " menunggu approve", href: "#/naskah/" + episode });
+  const dipilih = versions.find((v) => String(v.status).toLowerCase() === "dipilih");
+  if (dipilih) {
+    needs.push({ episode: episode, text: "Lock " + dipilih.versi + " sebagai final", href: "#/review/" + episode });
+  } else {
+    versions.filter((v) => ["menunggu verdict", "perbandingan"].includes(String(v.status).toLowerCase()))
+      .forEach((v) => needs.push({ episode: episode, text: "Verdict " + v.versi + " menunggu", href: "#/review/" + episode }));
+  }
+  const saran = suggestions.filter((s) => String(s.status).toLowerCase() === "menunggu").length;
+  if (saran) needs.push({ episode: episode, text: saran + " saran vidIQ menunggu approve/tolak", href: "#/posting/" + episode });
+  if (String(ep.postingStatus || "").toLowerCase() === "siap posting" && !ep.youtubeLink) {
+    needs.push({ episode: episode, text: "Paket posting menunggu ditayangkan", href: "#/posting/" + episode });
+  }
+  return needs;
+}
+function effectiveStatus(detail) {
+  const ep = (detail && detail.episode) || detail || {};
+  if (String(ep.status || "").toLowerCase().includes("locked")) return "LOCKED";
+  const gate = storyboardGate(detail);
+  if (gate && gate.status === "menunggu persetujuan") return "Storyboard Menunggu Persetujuan";
+  if (gate && gate.status === "perlu revisi") return "Storyboard Perlu Revisi";
+  if (gate && gate.status === "disetujui") return "Storyboard Disetujui";
+  const versions = detail.versions || [];
+  if (versions.some((v) => ["menunggu verdict", "perbandingan", "dipilih"].includes(String(v.status).toLowerCase()))) return "Review Video";
+  const prod = detail.production || [];
+  if (prod.some((p) => ["dikerjakan", "selesai"].includes(String(p.status).toLowerCase()))) return "Produksi";
+  if ((detail.scripts || []).some((v) => String(v.status).toLowerCase() === "disetujui")) return "Naskah Disetujui";
+  if ((detail.scripts || []).length) return "Naskah";
+  return ep.status || "Ide Dipilih";
 }
 function chipFor(status) {
   const s = String(status || "").toLowerCase();
   let cls = "chip-grey";
-  if (s.includes("locked") || s === "tayang" || s === "siap posting" || s === "disetujui" || s === "dipilih" || s === "selesai") cls = "chip-green";
-  else if (s.includes("menunggu") || s.includes("revisi") || s.includes("direview") || s.includes("draft") || s.includes("dikerjakan")) cls = "chip-amber";
+  if (s.includes("locked") || s === "tayang" || s === "siap posting" || s === "disetujui" || s === "dipilih" || s === "selesai" || s === "diterapkan") cls = "chip-green";
+  else if (s.includes("menunggu") || s.includes("revisi") || s.includes("direview") || s.includes("draft") || s.includes("dikerjakan") || s === "terbuka") cls = "chip-amber";
   else if (s.includes("gagal") || s.includes("ditolak")) cls = "chip-coral";
   else if (s.includes("ide") || s.includes("naskah") || s.includes("produksi") || s.includes("perbandingan")) cls = "chip-teal";
   return '<span class="chip ' + cls + '">' + esc(status || "—") + "</span>";
@@ -90,13 +181,22 @@ async function api(action, params, opts) {
   try { json = await res.json(); }
   catch (e) { throw new Error("Server mengembalikan jawaban yang tidak bisa dibaca."); }
   if (!json.ok) {
-    if (json.error === "token_kadaluarsa" || json.error === "token_tidak_valid" || json.error === "belum_login") {
+    if (["token_kadaluarsa", "token_tidak_valid", "belum_login", "tidak_login"].includes(json.error)) {
       setToken("");
       authed = false;
       showAuth();
       throw new Error("Sesi habis. Silakan login lagi.");
     }
-    throw new Error(json.error || "Terjadi kesalahan di server.");
+    const messages = {
+      pin_salah: "PIN salah. Coba lagi.",
+      pin_tidak_valid: "PIN harus 4–6 angka.",
+      kode_salah: "Kode salah atau sudah kedaluwarsa.",
+      topik_kosong: "Topik tidak boleh kosong.",
+      posting_tidak_ditemukan: "Paket posting belum dibuat untuk episode ini.",
+      episode_tidak_ditemukan: "Episode tidak ditemukan.",
+      aksi_tidak_dikenal: "Fitur ini belum tersedia di backend yang sedang live."
+    };
+    throw new Error(messages[json.error] || json.error || "Terjadi kesalahan di server.");
   }
   setOffline(false);
   return json.data;
@@ -105,7 +205,7 @@ async function api(action, params, opts) {
 /* ---------- auth ---------- */
 async function checkAuth() {
   try {
-    const d = await api("authStatus", {}, { noAuth: true });
+    const d = await api("authStatus", { token: getToken() }, { noAuth: true });
     return d; // {hasPin, authed}
   } catch (e) {
     return null;
@@ -273,64 +373,76 @@ document.getElementById("btn-settings").addEventListener("click", () => { locati
 /* ---------- Beranda ---------- */
 async function renderHome() {
   loading("Memuat episode…");
-  const [eps, stats] = await Promise.all([
+  const [eps, stats, ideasData, requestsData] = await Promise.all([
     api("getEpisodes", {}),
-    api("getStats", {}).catch(() => null)
+    api("getStats", {}).catch(() => null),
+    api("listIdeas", {}).catch(() => ({ ideas: [] })),
+    api("listRequests", {}).catch(() => ({ requests: [] }))
   ]);
   const episodes = eps.episodes || [];
-  const needs = [];
-  episodes.forEach((ep) => {
-    (ep.needsYou || []).forEach((n) => needs.push({ episode: ep.episode, judul: ep.judul, text: n }));
-  });
-  const saranMenunggu = stats ? (stats.saranMenunggu || 0) : 0;
+  // Detail tiap episode dipakai untuk status/needs yang sebenarnya
+  // (gerbang storyboard, versi Dipilih, saran per episode).
+  const details = await Promise.all(episodes.map((ep) =>
+    api("getEpisode", { episode: ep.episode }).catch(() => ({ episode: ep, scripts: [], production: [], versions: [], notes: [], suggestions: [], requests: [] }))
+  ));
+  const detailByEp = {};
+  details.forEach((d, i) => { detailByEp[episodes[i].episode] = d; });
+  let needs = [];
+  details.forEach((d) => { needs = needs.concat(effectiveNeeds(d)); });
+  const openIdeas = (ideasData.ideas || []).filter((i) => String(i.status).toLowerCase() === "diusulkan");
+  if (openIdeas.length) {
+    needs.push({ episode: "", text: openIdeas.length + " kandidat ide menunggu dipilih", href: "#/ide" });
+  }
+  const openRequests = (requestsData.requests || []).filter((r) => String(r.status).toLowerCase() !== "selesai");
 
   let html = "";
-  // Yang nunggu lo — PALING ATAS
   html += '<section><h2>Yang nunggu lo ' +
     (needs.length ? '<span class="badge-count">' + needs.length + "</span>" : "") + "</h2>";
-  if (needs.length === 0 && !saranMenunggu) {
+  if (!needs.length) {
     html += '<div class="empty">✅ Semua beres — tidak ada yang menunggu keputusan lo.</div>';
   } else {
     needs.forEach((n) => {
-      html += '<div class="needs-item" onclick="location.hash=\'#/episode/' + esc(n.episode) + '\'">' +
+      const ep = episodes.find((e) => e.episode === n.episode);
+      html += '<a class="needs-item" href="' + esc(n.href || ("#/episode/" + n.episode)) + '">' +
         '<span class="dot"></span><div class="txt">' + esc(n.text) +
-        '<div class="sub">' + esc(n.episode) + " — " + esc(n.judul) + "</div></div><span>›</span></div>";
+        (ep ? '<div class="sub">' + esc(ep.episode) + " — " + esc(ep.judul) + "</div>" : "") +
+        "</div><span>›</span></a>";
     });
-    if (saranMenunggu) {
-      html += '<div class="needs-item" onclick="location.hash=\'#/ide\'">' +
-        '<span class="dot"></span><div class="txt">' + saranMenunggu + " saran vidIQ menunggu approve/tolak" +
-        '<div class="sub">Cek di layar Posting tiap episode</div></div><span>›</span></div>';
-    }
+  }
+  if (openRequests.length) {
+    html += '<h3 style="margin-top:16px">Muse lagi kerja</h3>';
+    openRequests.forEach((r) => {
+      html += '<div class="needs-item" style="background:var(--teal-soft);border-color:#99d5cf;cursor:default">' +
+        '<span class="dot" style="background:var(--teal)"></span><div class="txt">' +
+        esc(r.jenisRequest || "Request") + '<div class="sub">' + esc(r.episodeTopik || "") + " · " + esc(r.status || "") + "</div></div></div>";
+    });
   }
   html += "</section>";
 
-  // Ringkasan angka
   if (stats) {
     html += '<section><div class="stat-grid">' +
       '<div class="card"><span class="big-number">' + esc(stats.locked || 0) + '</span><div class="lbl">Video LOCKED</div></div>' +
       '<div class="card"><span class="big-number">' + esc(stats.siapPosting || 0) + '</span><div class="lbl">Siap posting</div></div>' +
       '<div class="card"><span class="big-number">' + esc(stats.tayang || 0) + '</span><div class="lbl">Sudah tayang</div></div>' +
-      '<div class="card"><span class="big-number">' + esc(stats.butuhTindakan || 0) + '</span><div class="lbl">Butuh tindakan</div></div>' +
+      '<div class="card"><span class="big-number">' + needs.length + '</span><div class="lbl">Butuh tindakan</div></div>' +
       "</div></section>";
   }
 
-  // Daftar episode
   html += '<section><h2>Video UTABT</h2>';
-  if (!episodes.length) {
-    html += '<div class="empty">Belum ada episode. Minta ide baru di bawah.</div>';
-  }
+  if (!episodes.length) html += '<div class="empty">Belum ada episode. Minta ide baru di bawah.</div>';
   episodes.forEach((ep) => {
-    html += '<div class="card clickable" onclick="location.hash=\'#/episode/' + esc(ep.episode) + '\'">' +
+    const detail = detailByEp[ep.episode] || { episode: ep };
+    const epNeeds = effectiveNeeds(detail);
+    html += '<a class="card clickable ep-card" href="#/episode/' + esc(ep.episode) + '">' +
       '<div class="ep-row"><div class="ep-num">' + esc(ep.episode) + '</div>' +
       '<div class="ep-body"><div class="ep-title">' + esc(ep.judul) + "</div>" +
       '<div class="ep-meta">' + esc(fmtDurasi(ep.durasi)) +
       (ep.tayang ? " · Sudah tayang" : (ep.postingStatus ? " · " + esc(ep.postingStatus) : "")) + "</div></div>" +
-      '<div style="text-align:right">' + chipFor(ep.status) +
-      ((ep.needsYou && ep.needsYou.length) ? '<div style="margin-top:6px"><span class="badge-count">' + ep.needsYou.length + "</span></div>" : "") +
-      '</div><span class="ep-arrow">›</span></div></div>';
+      '<div style="text-align:right">' + chipFor(effectiveStatus(detail)) +
+      (epNeeds.length ? '<div style="margin-top:6px"><span class="badge-count">' + epNeeds.length + "</span></div>" : "") +
+      '</div><span class="ep-arrow">›</span></div></a>';
   });
   html += "</section>";
-
   html += '<a class="btn btn-coral" href="#/ide">💡 Minta Ide Baru</a>';
   html += '<p class="muted small" style="text-align:center;margin-top:16px">Hashtag resmi: ' + HASHTAG + "</p>";
   app.innerHTML = html;
@@ -338,45 +450,106 @@ async function renderHome() {
 
 /* ---------- Detail episode ---------- */
 function stageStatus(detail, stage) {
-  // Mengembalikan {cls: "done"|"now"|"todo", text}
-  const ep = detail || {};
-  const status = String(ep.status || "").toLowerCase();
+  const ep = (detail && detail.episode) || detail || {};
+  const locked = String(ep.status || "").toLowerCase().includes("locked");
   const posting = String(ep.postingStatus || "").toLowerCase();
-  const versions = detail.scripts || detail.scriptVersions || detail.versions || [];
-  const prod = detail.production || detail.stages || [];
+  const scripts = detail.scripts || [];
+  const versions = sortedVersions(detail.versions || []);
+  const gate = storyboardGate(detail);
+  const vo = productionStage(detail, "VO");
+  const render = productionStage(detail, "Render");
   switch (stage) {
     case "Ide":
       return { cls: "done", text: "Ide dipilih: " + (ep.judul || "—") };
     case "Naskah": {
-      const approved = versions.find((v) => String(v.status).toLowerCase() === "disetujui");
+      const approved = scripts.find((v) => String(v.status).toLowerCase() === "disetujui");
       if (approved) return { cls: "done", text: "Naskah " + approved.versi + " disetujui" };
-      const latest = versions[0];
+      if (locked) return { cls: "done", text: "Naskah final (episode lama)" };
+      const latest = scripts[0];
       if (latest) {
         const lst = String(latest.status).toLowerCase();
         if (lst === "dikerjakan") return { cls: "now", text: "Naskah " + latest.versi + " sedang ditulis Muse…" };
+        if (lst === "perlu revisi") return { cls: "now", text: "Naskah " + latest.versi + " direvisi Muse…" };
         return { cls: "now", text: "Naskah " + latest.versi + " menunggu keputusan (" + latest.status + ")" };
       }
       return { cls: "todo", text: "Naskah belum ditulis" };
     }
-    case "Produksi": {
-      if (!prod.length) return { cls: status.includes("locked") ? "done" : "todo", text: "Tidak ada data produksi" };
-      const done = prod.filter((p) => String(p.status).toLowerCase() === "selesai").length;
-      if (done === prod.length) return { cls: "done", text: done + "/" + prod.length + " tahap selesai" };
-      const cur = prod.find((p) => ["dikerjakan", "gagal"].includes(String(p.status).toLowerCase()));
-      return { cls: cur ? "now" : "todo", text: done + "/" + prod.length + " tahap selesai" + (cur ? " — " + cur.tahap + ": " + cur.status : "") };
+    case "Storyboard": {
+      if (gate) {
+        if (gate.status === "menunggu persetujuan") return { cls: "now", text: "Contact sheet menunggu persetujuan lo" };
+        if (gate.status === "perlu revisi") return { cls: "now", text: "Storyboard direvisi Muse…" };
+        if (gate.status === "disetujui") return { cls: "done", text: "Storyboard disetujui" };
+      }
+      const sb = productionStage(detail, "Storyboard");
+      if (sb && String(sb.status).toLowerCase() === "selesai") return { cls: "done", text: "Storyboard selesai" };
+      if (sb && String(sb.status).toLowerCase() === "dikerjakan") return { cls: "now", text: "Storyboard/contact sheet sedang dibuat Muse…" };
+      if (locked) return { cls: "done", text: "Storyboard final (episode lama)" };
+      return { cls: "todo", text: "Belum ada storyboard/contact sheet" };
     }
-    case "Review & Lock":
-      if (status.includes("locked")) return { cls: "done", text: "LOCKED — versi final" };
-      return { cls: "now", text: "Video menunggu review & lock" };
+    case "Produksi": {
+      const stages = [vo, render].filter(Boolean);
+      const done = stages.filter((x) => String(x.status).toLowerCase() === "selesai").length;
+      if (gate && gate.status === "menunggu persetujuan") return { cls: "todo", text: "Menunggu persetujuan storyboard" };
+      if (done === 2) return { cls: "done", text: "VO + Render selesai" };
+      const cur = stages.find((x) => ["dikerjakan", "gagal"].includes(String(x.status).toLowerCase()));
+      if (cur) return { cls: "now", text: cur.tahap + ": " + cur.status };
+      if (locked) return { cls: "done", text: "Produksi final (episode lama)" };
+      return { cls: "todo", text: done + "/2 tahap VO/Render selesai" };
+    }
+    case "Review & Lock": {
+      if (locked) return { cls: "done", text: "LOCKED — versi final" };
+      if (gate && gate.status === "menunggu persetujuan") return { cls: "todo", text: "Menunggu storyboard, belum review video" };
+      const dipilih = versions.find((v) => String(v.status).toLowerCase() === "dipilih");
+      if (dipilih) return { cls: "now", text: dipilih.versi + " dipilih — tinggal Lock" };
+      const pending = versions.filter((v) => ["menunggu verdict", "perbandingan"].includes(String(v.status).toLowerCase()));
+      if (pending.length) return { cls: "now", text: pending.map((v) => v.versi).join(", ") + " menunggu verdict" };
+      return { cls: "todo", text: "Belum ada video untuk direview" };
+    }
     case "Paket Posting":
       if (posting === "siap posting") return { cls: "done", text: "Siap posting" };
       if (posting === "tayang") return { cls: "done", text: "Sudah tayang" };
+      if (!locked) return { cls: "todo", text: "Setelah video LOCKED" };
       return { cls: "now", text: posting ? ("Status: " + ep.postingStatus) : "Paket posting belum disusun" };
     case "Tayang":
-      if (posting === "tayang" || ep.tayang) return { cls: "done", text: "Tayang di YouTube" + (ep.youtubeLink ? "" : "") };
+      if (posting === "tayang" || ep.tayang) return { cls: "done", text: "Tayang di YouTube" };
       return { cls: "todo", text: "Belum tayang — posting manual via YouTube Studio" };
   }
   return { cls: "todo", text: "" };
+}
+
+function storyboardGateHtml(detail) {
+  const gate = storyboardGate(detail);
+  if (!gate) return "";
+  const links = gate.links;
+  let html = '<h2 style="margin-top:24px">Storyboard / Contact Sheet</h2><div class="card gate-card">';
+  html += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+    "<b>Gerbang storyboard</b> " + chipFor(gate.stage.status) +
+    (gate.stage.waktu ? '<span class="muted small">' + esc(gate.stage.waktu) + "</span>" : "") + "</div>";
+  if (links.contactSheet) {
+    html += '<a class="contact-sheet" href="' + esc(links.contactSheet) + '" target="_blank" rel="noopener">' +
+      '<img src="' + esc(driveThumb(links.contactSheet)) + '" alt="Contact sheet storyboard" loading="lazy">' +
+      '<span>Ketuk gambar untuk membuka ukuran penuh ↗</span></a>';
+  } else {
+    html += '<div class="empty">Link contact sheet belum tercatat.</div>';
+  }
+  html += '<div class="btn-row" style="margin-top:12px">';
+  if (links.contactSheet) html += '<a class="btn btn-outline" href="' + esc(links.contactSheet) + '" target="_blank" rel="noopener">Contact Sheet ↗</a>';
+  if (links.storyboard) html += '<a class="btn btn-outline" href="' + esc(links.storyboard) + '" target="_blank" rel="noopener">Storyboard ↗</a>';
+  if (links.pembanding) html += '<a class="btn btn-outline" href="' + esc(links.pembanding) + '" target="_blank" rel="noopener">Pembanding Ep01 ↗</a>';
+  html += "</div>";
+  if (gate.status === "menunggu persetujuan") {
+    html += '<p class="muted" style="margin-top:12px">Nilai contact sheet ini dulu. Approve berarti Muse boleh lanjut VO/render final; revisi berarti Muse memperbaiki storyboard/ilustrasi dan kembali ke gerbang ini.</p>' +
+      '<div class="field"><label for="gate-note">Catatan storyboard</label>' +
+      '<textarea id="gate-note" placeholder="Opsional untuk approve; wajib untuk revisi — tulis per shot/aktor yang perlu diubah…"></textarea></div>' +
+      '<div class="btn-row"><button class="btn btn-teal" id="btn-approve-storyboard">✓ Approve Storyboard</button>' +
+      '<button class="btn btn-coral" id="btn-revise-storyboard">Minta Revisi</button></div>';
+  } else if (gate.status === "disetujui") {
+    html += '<p class="muted" style="margin-top:12px">✅ Storyboard disetujui. Muse lanjut VO/render final; video masuk Review setelah selesai.</p>';
+  } else if (gate.status === "perlu revisi") {
+    html += '<p class="muted" style="margin-top:12px">Revisi storyboard sudah diminta. Muse memperbaiki contact sheet dan mengembalikannya ke gerbang ini.</p>';
+  }
+  html += "</div>";
+  return html;
 }
 
 async function renderEpisode(epId) {
@@ -384,10 +557,10 @@ async function renderEpisode(epId) {
   const d = await api("getEpisode", { episode: epId });
   const ep = d.episode || d || {};
   const notes = d.notes || [];
-  const stages = ["Ide", "Naskah", "Produksi", "Review & Lock", "Paket Posting", "Tayang"];
+  const stages = ["Ide", "Naskah", "Storyboard", "Produksi", "Review & Lock", "Paket Posting", "Tayang"];
   let html = '<p><a href="#/">← Beranda</a></p>';
   html += "<h1>" + esc(epId) + " — " + esc(ep.judul || "") + "</h1>";
-  html += '<p>' + chipFor(ep.status) + " " + (ep.postingStatus ? chipFor(ep.postingStatus) : "") + "</p>";
+  html += '<p>' + chipFor(effectiveStatus(d)) + " " + (ep.postingStatus ? chipFor(ep.postingStatus) : "") + "</p>";
   html += '<div class="card"><div class="kv"><span>Durasi</span><b>' + esc(fmtDurasi(ep.durasi)) + "</b></div>" +
     (ep.tanggal ? '<div class="kv"><span>Tanggal</span><b>' + esc(ep.tanggal) + "</b></div>" : "") +
     (ep.driveLink ? '<div class="kv"><span>File video</span><b><a href="' + esc(ep.driveLink) + '" target="_blank" rel="noopener">Buka di Drive ↗</a></b></div>' : "") +
@@ -395,42 +568,54 @@ async function renderEpisode(epId) {
     (ep.youtubeLink ? '<div class="kv"><span>YouTube</span><b><a href="' + esc(ep.youtubeLink) + '" target="_blank" rel="noopener">Tonton ↗</a></b></div>' : "") +
     "</div>";
 
-  if (ep.needsYou && ep.needsYou.length) {
+  const needs = effectiveNeeds(d);
+  if (needs.length) {
     html += "<h2>Yang nunggu lo</h2>";
-    ep.needsYou.forEach((n) => {
-      html += '<div class="needs-item"><span class="dot"></span><div class="txt">' + esc(n) + "</div></div>";
+    needs.forEach((n) => {
+      html += '<a class="needs-item" href="' + esc(n.href) + '"><span class="dot"></span><div class="txt">' + esc(n.text) + "</div><span>›</span></a>";
     });
   }
 
   html += "<h2>Alur</h2><ol class=\"timeline\">";
   stages.forEach((st, i) => {
-    const s = stageStatus(Object.assign({}, ep, d), st);
+    const s = stageStatus(d, st);
     html += '<li class="tl-' + s.cls + '"><div class="tl-dot">' + (s.cls === "done" ? "✓" : (i + 1)) + '</div>' +
       '<div class="tl-body"><div class="tl-title">' + st + '</div><div class="tl-status">' + esc(s.text) + "</div></div></li>";
   });
   html += "</ol>";
 
-  html += '<div class="btn-row">' +
+  html += storyboardGateHtml(d);
+
+  html += '<div class="btn-row" style="margin-top:16px">' +
     '<a class="btn btn-teal" href="#/naskah/' + esc(epId) + '">Naskah</a>' +
     '<a class="btn btn-teal" href="#/review/' + esc(epId) + '">Review Video</a>' +
     '<a class="btn btn-teal" href="#/posting/' + esc(epId) + '">Posting</a></div>';
 
-  // Produksi (kalau ada datanya)
-  const prod = d.production || d.stages || [];
+  const prod = (d.production || []).filter((p) =>
+    String(p.status).toLowerCase() !== "belum" || p.detail || p.link);
   if (prod.length) {
     html += '<h2 style="margin-top:24px">Produksi</h2><div class="card">';
     prod.forEach((p) => {
-      html += '<div class="kv"><span>' + esc(p.tahap) + "</span><b>" + esc(p.status) + "</b></div>";
-      if (p.detail) html += '<p class="muted small">' + esc(p.detail) + "</p>";
+      html += '<div class="kv"><span>' + esc(p.tahap) + "</span><b>" + chipFor(p.status) + "</b></div>";
+      if (p.detail) html += '<p class="muted small">' + linkify(p.detail) + "</p>";
+      if (p.link) html += '<p><a class="btn btn-sm btn-outline" href="' + esc(p.link) + '" target="_blank" rel="noopener">Buka link ' + esc(p.tahap) + ' ↗</a></p>';
+      if (p.waktu) html += '<p class="muted small">' + esc(p.waktu) + "</p>";
     });
     html += "</div>";
     const failed = prod.find((p) => String(p.status).toLowerCase() === "gagal");
-    if (failed) {
-      html += '<button class="btn btn-outline" id="btn-retry-prod">Minta Muse Coba Lagi (' + esc(failed.tahap) + ")</button>";
-    }
+    if (failed) html += '<button class="btn btn-outline" id="btn-retry-prod">Minta Muse Coba Lagi (' + esc(failed.tahap) + ")</button>";
   }
 
-  // Catatan
+  const openRequests = (d.requests || []).filter((r) => String(r.status).toLowerCase() !== "selesai");
+  if (openRequests.length) {
+    html += '<h2 style="margin-top:24px">Request ke Muse</h2><div class="card">';
+    openRequests.forEach((r) => {
+      html += '<div class="kv"><span>' + esc(r.jenisRequest) + "</span><b>" + chipFor(r.status) + "</b></div>";
+      if (r.detail) html += '<p class="muted small">' + linkify(r.detail) + "</p>";
+    });
+    html += "</div>";
+  }
+
   html += '<h2 style="margin-top:24px">Catatan</h2><div class="card" id="notes-box">';
   if (!notes.length) html += '<p class="muted">Belum ada catatan untuk episode ini.</p>';
   notes.forEach((n) => { html += noteHtml(n); });
@@ -440,6 +625,31 @@ async function renderEpisode(epId) {
     '<button class="btn btn-teal" type="submit">Kirim Catatan</button></form>';
 
   app.innerHTML = html;
+
+  const gate = storyboardGate(d);
+  const approveGate = document.getElementById("btn-approve-storyboard");
+  const reviseGate = document.getElementById("btn-revise-storyboard");
+  async function decideStoryboard(status, prefix) {
+    const note = document.getElementById("gate-note").value.trim();
+    if (status === "Perlu Revisi" && !note) return toast("Tulis dulu catatan revisi storyboard-nya.", true);
+    approveGate.disabled = true; reviseGate.disabled = true;
+    try {
+      // Endpoint live yang ada: updateProduction mengubah state gerbang,
+      // addNote user adalah sinyal yang membangunkan hook Muse.
+      await api("updateProduction", { episode: epId, tahap: "Storyboard", status: status });
+      await api("addNote", {
+        episode: epId, penulis: "user", terkait: "video",
+        isi: prefix + " storyboard/contact sheet " + epId + (note ? ": " + note : ".")
+      });
+      toast(status === "Disetujui" ? "Storyboard disetujui. Muse lanjut render final." : "Revisi storyboard diminta.");
+      route();
+    } catch (e) {
+      toast(e.message, true);
+      approveGate.disabled = false; reviseGate.disabled = false;
+    }
+  }
+  if (approveGate && gate) approveGate.addEventListener("click", () => decideStoryboard("Disetujui", "Approve"));
+  if (reviseGate && gate) reviseGate.addEventListener("click", () => decideStoryboard("Perlu Revisi", "Revisi"));
 
   const retryBtn = document.getElementById("btn-retry-prod");
   if (retryBtn) {
@@ -468,8 +678,9 @@ function noteHtml(n) {
   return '<div class="note"><div class="note-head"><span class="note-author ' +
     (n.penulis === "Muse" ? "muse" : "") + '">' + esc(n.penulis === "Muse" ? "Muse" : "Lo") + "</span>" +
     '<span class="note-time">' + esc(n.waktu || "") + "</span>" +
-    (n.terkait ? '<span class="chip chip-grey">' + esc(n.terkait) + "</span>" : "") + "</div>" +
-    '<div class="note-body">' + esc(n.isi) + "</div></div>";
+    (n.terkait ? '<span class="chip chip-grey">' + esc(n.terkait) + "</span>" : "") +
+    (n.status ? chipFor(n.status) : "") + "</div>" +
+    '<div class="note-body">' + linkify(n.isi) + "</div></div>";
 }
 
 /* ---------- Minta Ide ---------- */
@@ -497,7 +708,7 @@ async function renderIdeas() {
     e.preventDefault();
     const topic = document.getElementById("idea-topic").value.trim();
     try {
-      await api("requestIdea", { topic: topic });
+      await api("requestIdea", { topic: topic || "Topik bebas — Muse usulkan" });
       toast("Request ide terkirim. Muse akan mengisi kandidatnya.");
       route();
     } catch (err) { toast(err.message, true); }
@@ -548,7 +759,7 @@ async function renderNaskah(epId) {
       "</div>";
     if (v.isi) html += '<div class="script-text">' + esc(v.isi) + "</div>";
     const st = String(v.status).toLowerCase();
-    if (st !== "disetujui" && st !== "ditolak" && st !== "dikerjakan") {
+    if (["draft", "direview"].includes(st)) {
       html += '<div class="btn-row" style="margin-top:12px">' +
         '<button class="btn btn-teal" data-approve-script="' + esc(v.versi) + '">✓ Approve</button>' +
         '<button class="btn btn-outline" data-revise-script="' + esc(v.versi) + '">Minta Revisi</button></div>' +
@@ -598,7 +809,7 @@ async function renderReview(epId) {
   loading("Memuat video " + epId + "…");
   const d = await api("getEpisode", { episode: epId });
   const ep = d.episode || d || {};
-  const versions = d.versions || d.comparisonVersions || [];
+  const versions = sortedVersions(d.versions || d.comparisonVersions || []);
   const locked = versions.find((v) => String(v.status).toLowerCase() === "locked") || null;
   const pending = versions.filter((v) => !["locked", "ditolak", "dipilih"].includes(String(v.status).toLowerCase()));
   const decided = versions.filter((v) => ["ditolak", "dipilih"].includes(String(v.status).toLowerCase()));
@@ -624,9 +835,16 @@ async function renderReview(epId) {
     if (main.catatan) html += '<p class="muted">' + esc(main.catatan) + "</p>";
     const st = String(main.status).toLowerCase();
     if (st !== "locked") {
-      html += '<div class="btn-row"><button class="btn btn-teal" id="btn-lock">🔒 Lock sebagai Final</button>' +
-        '<button class="btn btn-outline" id="btn-rev-video">Minta Revisi</button></div>' +
-        '<div class="field" id="rev-video-wrap" hidden style="margin-top:12px">' +
+      const canLock = !!(main.driveLink || main.linkDrive);
+      html += '<div class="btn-row"><button class="btn btn-teal" id="btn-lock"' + (canLock ? "" : " disabled") + '>🔒 Lock sebagai Final</button>' +
+        '<button class="btn btn-outline" id="btn-rev-video">Minta Revisi</button></div>';
+      if (!canLock) html += '<p class="hint">Lock belum bisa: link Drive versi ini kosong.</p>';
+      if (st === "menunggu verdict" || st === "perbandingan") {
+        html += '<div class="btn-row" style="margin-top:10px">' +
+          '<button class="btn btn-outline" data-verdict="Dipilih" data-id="' + esc(main.id) + '">Dipilih</button>' +
+          '<button class="btn btn-danger" data-verdict="Ditolak" data-id="' + esc(main.id) + '">Ditolak</button></div>';
+      }
+      html += '<div class="field" id="rev-video-wrap" hidden style="margin-top:12px">' +
         '<label for="rev-video-note">Catatan revisi video</label>' +
         '<textarea id="rev-video-note" placeholder="Tulis apa yang perlu diubah di video ini…"></textarea>' +
         '<button class="btn btn-coral" id="btn-send-rev-video">Kirim Revisi</button></div>' +
@@ -705,12 +923,21 @@ async function renderReview(epId) {
 /* ---------- Posting ---------- */
 async function renderPosting(epId) {
   loading("Memuat paket posting " + epId + "…");
-  const d = await api("getPosting", { episode: epId });
-  const p = d.posting || d || {};
+  const [d, detail] = await Promise.all([
+    api("getPosting", { episode: epId }).catch((e) => {
+      if (/belum dibuat|posting_tidak_ditemukan/.test(e.message)) return { posting: null, suggestions: [] };
+      throw e;
+    }),
+    api("getEpisode", { episode: epId }).catch(() => ({ episode: {} }))
+  ]);
+  const p = d.posting || {};
+  const hasPosting = !!d.posting;
+  const locked = String((detail.episode || {}).status || "").toLowerCase().includes("locked");
   const suggestions = d.suggestions || [];
   let html = '<p><a href="#/episode/' + esc(epId) + '">← ' + esc(epId) + "</a></p>";
   html += "<h1>Paket Posting " + esc(epId) + "</h1>";
-  html += "<p>" + chipFor(p.statusPosting || p.status) + "</p>";
+  html += "<p>" + chipFor(hasPosting ? (p.statusPosting || p.status) : "Belum dibuat") + "</p>";
+  if (!locked) html += '<div class="empty" style="margin-bottom:12px">Paket posting bisa disiapkan sebagai draft, tapi approve dan tandai tayang menunggu video LOCKED.</div>';
 
   html += '<form id="f-posting"><div class="card">' +
     '<div class="field"><label for="post-judul">Judul posting</label>' +
@@ -721,7 +948,8 @@ async function renderPosting(epId) {
     '<input type="text" id="post-hashtag" value="' + esc(p.hashtag || HASHTAG) + '">' +
     '<p class="hint">Hashtag resmi: ' + HASHTAG + " — jangan pakai #UTABT.</p></div>" +
     "</div>" +
-    '<button class="btn btn-teal" type="submit">✓ Approve Paket Posting</button></form>';
+    '<div class="btn-row"><button class="btn btn-outline" type="submit" name="mode" value="draft">Simpan Draft</button>' +
+    '<button class="btn btn-teal" type="submit" name="mode" value="approve"' + (locked ? "" : " disabled") + '>✓ Approve Paket Posting</button></div></form>';
   html += '<p class="hint">Approve di sini hanya mengubah status di Sheet menjadi “Siap posting”. Posting ke YouTube tetap manual via YouTube Studio.</p>';
 
   // Saran vidIQ
@@ -751,7 +979,7 @@ async function renderPosting(epId) {
   }
   html += '<form id="f-tayang"><div class="field"><label for="yt-link">Link YouTube</label>' +
     '<input type="url" id="yt-link" placeholder="https://www.youtube.com/watch?v=…" value="' + esc(p.youtubeLink || "") + '"></div>' +
-    '<button class="btn btn-coral" type="submit">📺 Tandai Tayang</button></form></div>';
+    '<button class="btn btn-coral" type="submit"' + (locked ? "" : " disabled") + '>📺 Tandai Tayang</button></form></div>';
 
   html += '<h2 style="margin-top:24px">Statistik</h2><div class="card"><div class="stat-grid">' +
     '<div class="card" style="border:none;box-shadow:none"><span class="big-number">' + esc(p.views ?? 0) + '</span><div class="lbl">Views</div></div>' +
@@ -769,17 +997,21 @@ async function renderPosting(epId) {
     const hashtag = document.getElementById("post-hashtag").value.trim();
     if (!judul) return toast("Judul posting tidak boleh kosong.", true);
     try {
-      // Simpan edit (submitPosting) lalu approve — dua langkah sesuai kontrak.
+      const mode = (e.submitter && e.submitter.value) || "draft";
       await api("submitPosting", { episode: epId, judul: judul, deskripsi: deskripsi, hashtag: hashtag });
-      await api("approvePosting", { episode: epId });
-      toast("Paket posting disetujui — Siap posting.");
+      if (mode === "approve") {
+        await api("approvePosting", { episode: epId });
+        toast("Paket posting disetujui — Siap posting.");
+      } else {
+        toast("Draft paket posting disimpan.");
+      }
       route();
     } catch (err) { toast(err.message, true); }
   });
   document.getElementById("f-tayang").addEventListener("submit", async (e) => {
     e.preventDefault();
     const link = document.getElementById("yt-link").value.trim();
-    if (!link) return toast("Isi dulu link YouTube-nya.", true);
+    if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(link)) return toast("Link harus URL YouTube yang valid.", true);
     try {
       await api("markPosted", { episode: epId, youtubeLink: link });
       toast("Ditandai tayang. 🎉");
@@ -842,7 +1074,7 @@ async function renderPengaturan() {
     } catch (err) { toast(err.message, true); }
   });
   document.getElementById("btn-lupa-pin").addEventListener("click", () => {
-    setToken(""); authed = false;
+    // Jangan hapus sesi sebelum reset benar-benar berhasil.
     showAuth("reset");
   });
   document.getElementById("btn-logout").addEventListener("click", async () => {

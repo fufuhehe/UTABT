@@ -266,3 +266,11 @@ nav.bottom .nav-ico{font-size:20px;line-height:1}
   background:var(--coral);color:#fff;font-size:12px;font-weight:800;
   line-height:22px;text-align:center;vertical-align:middle;
 }
+
+/* Gerbang storyboard/contact sheet + kartu tautan */
+a.needs-item{text-decoration:none;color:inherit}
+a.ep-card{display:block;text-decoration:none;color:inherit}
+.gate-card{border:2px solid #99d5cf}
+.contact-sheet{display:block;text-decoration:none;color:var(--teal-dark);font-weight:700;text-align:center}
+.contact-sheet img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--border);background:#fff;margin-bottom:8px}
+.note-body a,.gate-card a{word-break:break-word}
