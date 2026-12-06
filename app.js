@@ -1,6 +1,6 @@
 /* UTABT PWA — frontend statis (GitHub Pages) + backend Apps Script.
    Semua data lewat API_URL; tidak ada data yang di-hardcode di sini. */
-const API_URL = "https://script.google.com/macros/s/AKfycbwTsJGos0D8H8W5pFjpmQIhAPJy5_uy_HBTQi2C1NhlX-Of70eg4wZBUCEMLHQk3HOGdw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbw4_ZP2bOzZUHTx5xhp-yOJKpRlap_W4wP_uslK-yPUvCXfyAe0wF8XVWwMe9E1yAThGQ/exec";
 const TOKEN_KEY = "utabt_token";
 const HASHTAG = "#UdahTauApaBaruTau";
 
