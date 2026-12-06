@@ -121,7 +121,7 @@ function showAuth(mode) {
   mode = mode || "login";
   showShell(false);
   const wrap = (inner) =>
-    '<div class="auth-wrap"><div class="auth-logo">UDAH<br>TAU?</div>' +
+    '<div class="auth-wrap"><img class="auth-logo" src="logo.png" alt="UTABT">' +
     '<h1>UTABT</h1><p class="tagline">Udah Tau Apa Baru Tau — kontrol video sains</p>' + inner + "</div>";
 
   if (mode === "setup") {
