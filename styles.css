@@ -190,10 +190,11 @@ textarea{min-height:120px;resize:vertical}
 .version-row:last-child{border-bottom:none}
 .version-row .v-body{flex:1;min-width:0}
 
-/* Video — UTABT itu vertikal 720x1280 (9:16), jadi wadahnya harus
-   vertikal juga; wadah 16:9 bikin video kepotong/kecil. */
+/* Video — UTABT itu vertikal 720x1280 (9:16). Wadah dibuat lebih tinggi
+   (9:18) karena halaman preview Drive menambah bar atas sendiri; kalau
+   wadah pas 9:16, video ke-squeeze dan caption atasnya kepotong. */
 .video-wrap{
-  position:relative;width:100%;max-width:360px;aspect-ratio:9/16;
+  position:relative;width:100%;max-width:360px;aspect-ratio:9/18;
   background:#0f172a;border-radius:12px;overflow:hidden;margin:0 auto 12px;
 }
 .video-wrap iframe, .video-wrap video{position:absolute;inset:0;width:100%;height:100%;border:0}
